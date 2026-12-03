@@ -260,11 +260,18 @@ main{padding-block:24px 110px}
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 (() => {
 "use strict";
 /* ================= konfigurasi ================= */
-const ACCOUNTS = { pjmatkul: { pass: "TP2026", role: "pj" }, mhstpb: { pass: "TPINTER", role: "mhs" } };
+// Konfigurasi publik Supabase. Publishable key memang boleh digunakan di browser;
+// keamanan data tetap ditegakkan oleh Row Level Security (RLS).
+const SUPABASE_URL = "https://bxkbrkgnbbiomuvwrtmb.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Xpf6N-j0ju6FaYPt8KHBUw_iI6JQlg8";
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+// Username di halaman login dipetakan ke email internal Supabase. Email tidak ditampilkan ke pengguna.
+const LOGIN_EMAILS = { pjmatkul: "pjmatkulb@gmail.com", mhstpb: "mhstpb@gmail.com" };
 const GROUPS = {
   mkw: { code: "MKW", name: "Mata Kuliah Wajib", side: "Kiri",
     courses: [["mp","Media Pembelajaran"],["pbk","Pembelajaran Berbasis Komputer"],["pk","Pengantar Komunikasi"],["pdp","Persepsi Desain dan Pesan"]] },
@@ -334,70 +341,75 @@ function confirmBox(title, text, okLabel) {
 }
 
 /* ================= penyimpanan ================= */
-const state = { role: null, names: {}, notes: {}, ready: false, mode: "local", stale: false };
+const state = { role: null, names: {}, notes: {}, ready: false, mode: "cloud", stale: false };
 const Store = {
-  db: null, dl: null, listeners: [],
-  onChange(fn) { this.listeners.push(fn); },
-  emit() { this.listeners.forEach(f => f()); },
+  channel: null,
+  onChange(fn) { this.listener = fn; },
+  emit() { if (this.listener) this.listener(); },
   async init() {
-    try { if (window.claude && claude.use) { this.db = await claude.use("db"); claude.use("downloads").then(d => { this.dl = d; }).catch(() => {}); } } catch { this.db = null; }
-    if (this.db) {
-      state.mode = "cloud";
-      let got = 0;
-      const timer = setTimeout(() => { if (got < 2) { state.stale = true; state.ready = true; this.emit(); } }, 10000);
-      const done = () => { if (++got >= 2) { clearTimeout(timer); state.stale = false; } state.ready = got >= 2 || state.ready; this.emit(); };
-      let a = false, b = false;
-      this.db.doc("config/courses").onSnapshot(s => {
-        state.names = (s.exists && s.data().names) || {};
-        if (!a && !s.metadata.fromCache) { a = true; done(); } else this.emit();
-      }, () => { if (!a) { a = true; done(); } });
-      this.db.collection("notes").onSnapshot(qs => {
-        const m = {}; qs.docs.forEach(d => { m[d.id] = d.data(); }); state.notes = m;
-        if (!b && !qs.metadata.fromCache) { b = true; done(); } else this.emit();
-      }, () => { if (!b) { b = true; done(); } });
-    } else {
-      state.mode = "local";
-      try { const raw = JSON.parse(ls.get("tpb-local-v1") || "{}"); state.names = raw.names || {}; state.notes = raw.notes || {}; } catch {}
-      state.ready = true; this.emit();
+    state.ready = false; state.stale = false; state.mode = "cloud"; this.emit();
+    try {
+      const [courseRes, notesRes] = await Promise.all([
+        supabaseClient.from("course_config").select("names").eq("id", "courses").maybeSingle(),
+        supabaseClient.from("notes").select("id,data,updated_at")
+      ]);
+      if (courseRes.error) throw courseRes.error;
+      if (notesRes.error) throw notesRes.error;
+      state.names = courseRes.data?.names || {};
+      state.notes = Object.fromEntries((notesRes.data || []).map(row => [row.id, row.data || {}]));
+      state.ready = true; state.stale = false; this.emit();
+      if (this.channel) await supabaseClient.removeChannel(this.channel);
+      this.channel = supabaseClient.channel("tpb-class-data")
+        .on("postgres_changes", { event: "*", schema: "public", table: "course_config" }, async payload => {
+          if (payload.new?.id === "courses") state.names = payload.new.names || {};
+          else { const { data } = await supabaseClient.from("course_config").select("names").eq("id", "courses").maybeSingle(); state.names = data?.names || {}; }
+          this.emit();
+        })
+        .on("postgres_changes", { event: "*", schema: "public", table: "notes" }, payload => {
+          if (payload.eventType === "DELETE") delete state.notes[payload.old.id];
+          else if (payload.new?.id) state.notes[payload.new.id] = payload.new.data || {};
+          this.emit();
+        }).subscribe();
+    } catch (e) {
+      state.ready = true; state.stale = true; this.emit();
+      throw e;
     }
   },
-  persistLocal() { if (!ls.set("tpb-local-v1", JSON.stringify({ names: state.names, notes: state.notes }))) throw new Error("Penyimpanan browser penuh."); },
   async saveNames(names) {
-    if (this.db) await this.db.doc("config/courses").set({ names });
-    else { state.names = names; this.persistLocal(); this.emit(); }
+    const { error } = await supabaseClient.from("course_config").upsert({ id: "courses", names });
+    if (error) throw error;
+    state.names = names; this.emit();
   },
   async saveNote(id, data) {
-    if (this.db) await this.db.doc("notes/" + id).set(data);
-    else { state.notes[id] = data; this.persistLocal(); this.emit(); }
+    const { error } = await supabaseClient.from("notes").upsert({ id, data, updated_at: new Date().toISOString() });
+    if (error) throw error;
+    state.notes[id] = data; this.emit();
   },
   async putFile(file, onProg) {
+    if (file.size > MAX_CLOUD) throw new Error("Ukuran file maksimal 15 MB.");
     const id = uid(), buf = new Uint8Array(await file.arrayBuffer());
     const n = Math.max(1, Math.ceil(buf.length / CHUNK));
-    if (this.db) {
-      let done = 0, next = 0;
-      const worker = async () => {
-        while (next < n) { const i = next++; await this.db.doc("blobs/" + id + "_" + i).set({ d: b64(buf.subarray(i * CHUNK, (i + 1) * CHUNK)) }); onProg && onProg(++done / n); }
-      };
-      await Promise.all([worker(), worker(), worker()]);
-    } else {
-      if (!ls.set("tpb-blob-" + id, b64(buf))) throw new Error("Berkas terlalu besar untuk mode lokal.");
-      onProg && onProg(1);
+    let done = 0;
+    for (let i = 0; i < n; i++) {
+      const chunk = b64(buf.subarray(i * CHUNK, (i + 1) * CHUNK));
+      const { error } = await supabaseClient.from("file_chunks").upsert({ id: id + "_" + i, data: chunk });
+      if (error) throw error;
+      onProg && onProg(++done / n);
     }
     return { id, name: file.name, size: file.size, type: file.type || "", chunks: n };
   },
   async getFile(meta) {
-    let parts = [];
-    if (this.db) {
-      const snaps = await Promise.all(Array.from({ length: meta.chunks }, (_, i) => this.db.doc("blobs/" + meta.id + "_" + i).get()));
-      for (const s of snaps) { if (!s.exists) throw new Error("Sebagian berkas tidak ditemukan."); parts.push(unb64(s.data().d)); }
-    } else { const raw = ls.get("tpb-blob-" + meta.id); if (!raw) throw new Error("Berkas tidak ada di browser ini."); parts = [unb64(raw)]; }
-    return new Blob(parts, { type: meta.type || "application/octet-stream" });
+    const rows = await Promise.all(Array.from({ length: meta.chunks }, async (_, i) => {
+      const { data, error } = await supabaseClient.from("file_chunks").select("data").eq("id", meta.id + "_" + i).single();
+      if (error) throw error;
+      return unb64(data.data);
+    }));
+    return new Blob(rows, { type: meta.type || "application/octet-stream" });
   },
   async delFile(meta) {
-    try {
-      if (this.db) for (let i = 0; i < meta.chunks; i++) await this.db.doc("blobs/" + meta.id + "_" + i).delete();
-      else ls.del("tpb-blob-" + meta.id);
-    } catch {}
+    const ids = Array.from({ length: meta.chunks }, (_, i) => meta.id + "_" + i);
+    const { error } = await supabaseClient.from("file_chunks").delete().in("id", ids);
+    if (error) throw error;
   }
 };
 function b64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
@@ -438,7 +450,7 @@ async function go(entry) { if (!(await guardLeave())) return; nav.push(entry); r
 async function back() { if (nav.length <= 1) return; if (!(await guardLeave())) return; nav.pop(); render(true); }
 async function home() { if (nav.length === 1) return; if (!(await guardLeave())) return; nav = [{ v: "home" }]; render(true); }
 $("#backBtn").onclick = back; $("#homeBtn").onclick = home;
-$("#logoutBtn").onclick = async () => { if (!(await guardLeave())) return; ls.del("tpb-role"); state.role = null; nav = [{ v: "home" }]; showLogin(); };
+$("#logoutBtn").onclick = async () => { if (!(await guardLeave())) return; await supabaseClient.auth.signOut(); state.role = null; nav = [{ v: "home" }]; showLogin(); };
 
 function render(scrollTop) {
   const cur = nav[nav.length - 1], v = $("#view");
@@ -467,7 +479,7 @@ let editorOpen = false;
 function statusBanner() {
   if (!state.ready) return h("div", { class: "banner" }, h("span", { class: "spin" }), "Memuat catatan kelas…");
   if (state.stale) return h("div", { class: "banner" }, icon("info"), "Data kelas belum bisa dijangkau. Yang tampil mungkin belum terbaru.");
-  if (state.mode === "local") return h("div", { class: "banner" }, icon("info"), "Mode lokal: catatan hanya tersimpan di browser ini. Buka lewat tautan artifact (sudah masuk akun) agar catatan terbagi ke seluruh kelas.");
+  if (state.stale) return h("div", { class: "banner" }, icon("info"), "Data kelas belum dapat dimuat dari server. Periksa koneksi atau hubungi PJ.");
   return null;
 }
 
@@ -748,29 +760,53 @@ function editor(g, c, w, n) {
 }
 
 function writeError(e) {
-  const code = e && e.code;
-  if (code === "permission_denied" || code === "not_granted" || code === "unauthenticated") toast("Akun claude.ai kamu belum punya izin menulis. Minta pemilik artifact memberi akses Contributor.");
-  else if (code === "quota_exceeded" || code === "resource_exhausted") toast("Penyimpanan kelas penuh. Hapus file lama atau gunakan tautan.");
-  else toast((e && e.message) || "Gagal menyimpan. Coba lagi.");
+  const msg = e?.message || "Gagal menyimpan. Coba lagi.";
+  if (e?.code === "42501" || /row-level security|permission/i.test(msg)) toast("Akun ini tidak memiliki izin untuk melakukan perubahan.");
+  else toast(msg);
 }
 
 /* ================= login ================= */
 function showLogin() { $("#app").hidden = true; $("#login").hidden = false; $("#pass").value = ""; $("#user").focus(); }
 function enter(role) { state.role = role; $("#login").hidden = true; $("#app").hidden = false; render(true); }
 $("#pwToggle").onclick = () => { const p = $("#pass"); p.type = p.type === "password" ? "text" : "password"; };
-$("#loginForm").addEventListener("submit", e => {
+$("#loginForm").addEventListener("submit", async e => {
   e.preventDefault();
-  const u = $("#user").value.trim().toLowerCase(), p = $("#pass").value, acc = ACCOUNTS[u];
-  const err = $("#loginErr"), card = $("#loginForm");
-  if (!u || !p) { err.textContent = "Isi username dan password."; }
-  else if (!acc || acc.pass !== p) { err.textContent = "Username atau password salah."; }
-  else { err.textContent = ""; ls.set("tpb-role", acc.role); enter(acc.role); return; }
+  const username = $("#user").value.trim().toLowerCase();
+  const password = $("#pass").value;
+  const email = LOGIN_EMAILS[username];
+  const err = $("#loginErr"), card = $("#loginForm"), submit = card.querySelector('button[type="submit"]');
+  if (!username || !password) { err.textContent = "Isi username dan password."; }
+  else if (!email) { err.textContent = "Username atau password salah."; }
+  else {
+    err.textContent = ""; if (submit) submit.disabled = true;
+    try {
+      const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      const role = data.user?.app_metadata?.role;
+      if (role !== "pj" && role !== "mhs") { await supabaseClient.auth.signOut(); throw new Error("Role akun belum diatur dengan benar. Hubungi PJ/pengelola."); }
+      await Store.init();
+      enter(role);
+      return;
+    } catch (e) { err.textContent = /invalid login credentials/i.test(e.message || "") ? "Username atau password salah." : (e.message || "Login gagal. Coba lagi."); }
+    finally { if (submit) submit.disabled = false; }
+  }
   card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
 });
 
-const saved = ls.get("tpb-role");
-if (saved === "pj" || saved === "mhs") enter(saved); else showLogin();
-Store.init();
+// Pulihkan sesi Supabase yang masih aktif saat halaman dibuka kembali.
+(async () => {
+  showLogin();
+  const { data, error } = await supabaseClient.auth.getSession();
+  if (error) { toast("Gagal memeriksa sesi login."); return; }
+  const session = data.session;
+  const role = session?.user?.app_metadata?.role;
+  if (session && (role === "pj" || role === "mhs")) {
+    try { await Store.init(); enter(role); }
+    catch (e) { toast("Gagal memuat data kelas: " + (e.message || "coba lagi.")); }
+  } else if (session) {
+    await supabaseClient.auth.signOut();
+  }
+})();
 })();
 </script>
 
