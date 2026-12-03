@@ -830,39 +830,54 @@ document.getElementById("forgotPassword").addEventListener("click", async () => 
 });
 
  // Deteksi pengguna yang membuka tautan pemulihan password.
-supabaseClient.auth.onAuthStateChange((event, session) => {
-  if (event === "PASSWORD_RECOVERY" && session) {
-    window.setTimeout(async () => {
-      const newPassword = window.prompt(
-        "Masukkan password baru (minimal 8 karakter):"
-      );
 
-      if (!newPassword) {
-        alert("Penggantian password dibatalkan.");
-        return;
-      }
+let isUpdatingRecoveryPassword = false;
 
-      if (newPassword.length < 8) {
-        alert("Password minimal harus 8 karakter.");
-        return;
-      }
+supabaseClient.auth.onAuthStateChange(async (event, session) => {
+  if (
+    event !== "PASSWORD_RECOVERY" ||
+    !session ||
+    isUpdatingRecoveryPassword
+  ) return;
 
-      try {
-        const { error } = await supabaseClient.auth.updateUser({
-          password: newPassword
-        });
+  isUpdatingRecoveryPassword = true;
 
-        if (error) throw error;
+  window.setTimeout(async () => {
+    const newPassword = window.prompt(
+      "Masukkan password baru (minimal 8 karakter):"
+    );
 
-        alert("Password berhasil diperbarui! Silakan login kembali.");
-        await supabaseClient.auth.signOut();
-        window.location.href = "https://notes-tpb.vercel.app";
-      } catch (error) {
-        alert("Gagal mengubah password: " + error.message);
-      }
-    }, 0);
-  }
+    if (!newPassword) {
+      alert("Penggantian password dibatalkan. Silakan minta tautan pemulihan baru.");
+      isUpdatingRecoveryPassword = false;
+      return;
+    }
+
+    if (newPassword.length < 5) {
+      alert("Password minimal 5 karakter.");
+      isUpdatingRecoveryPassword = false;
+      return;
+    }
+
+    try {
+      const { data, error } = await supabaseClient.auth.updateUser({
+        password: newPassword
+      });
+
+      if (error) throw error;
+
+      alert("Password berhasil diperbarui. Silakan login menggunakan password baru.");
+
+      await supabaseClient.auth.signOut();
+
+      window.location.replace("https://notes-tpb.vercel.app");
+    } catch (error) {
+      alert("Gagal mengubah password: " + error.message);
+      isUpdatingRecoveryPassword = false;
+    }
+  }, 0);
 });
+
 
 // Pulihkan sesi Supabase yang masih aktif saat halaman dibuka kembali.
 (async () => {
