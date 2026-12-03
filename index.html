@@ -800,6 +800,71 @@ $("#loginForm").addEventListener("submit", async e => {
   card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
 });
 
+// Fungsi mengirim email reset password.
+document.getElementById("forgotPassword").addEventListener("click", async () => {
+  const username = document.getElementById("user").value.trim().toLowerCase();
+  const email = LOGIN_EMAILS[username];
+  const err = document.getElementById("loginErr");
+  const button = document.getElementById("forgotPassword");
+
+  if (!username || !email) {
+    err.textContent = "Masukkan username terlebih dahulu.";
+    return;
+  }
+
+  button.disabled = true;
+  err.textContent = "Sedang mengirim email pemulihan...";
+
+  try {
+    const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+      redirectTo: "https://notes-tpb.vercel.app"
+    });
+
+    if (error) throw error;
+
+    err.textContent = "Email pemulihan berhasil dikirim. Periksa Gmail kamu.";
+  } catch (e) {
+    err.textContent = "Gagal mengirim email: " + e.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+ // Deteksi pengguna yang membuka tautan pemulihan password.
+supabaseClient.auth.onAuthStateChange((event, session) => {
+  if (event === "PASSWORD_RECOVERY" && session) {
+    window.setTimeout(async () => {
+      const newPassword = window.prompt(
+        "Masukkan password baru (minimal 8 karakter):"
+      );
+
+      if (!newPassword) {
+        alert("Penggantian password dibatalkan.");
+        return;
+      }
+
+      if (newPassword.length < 8) {
+        alert("Password minimal harus 8 karakter.");
+        return;
+      }
+
+      try {
+        const { error } = await supabaseClient.auth.updateUser({
+          password: newPassword
+        });
+
+        if (error) throw error;
+
+        alert("Password berhasil diperbarui! Silakan login kembali.");
+        await supabaseClient.auth.signOut();
+        window.location.href = "https://notes-tpb.vercel.app";
+      } catch (error) {
+        alert("Gagal mengubah password: " + error.message);
+      }
+    }, 0);
+  }
+});
+
 // Pulihkan sesi Supabase yang masih aktif saat halaman dibuka kembali.
 (async () => {
   showLogin();
