@@ -243,11 +243,6 @@ main{padding-block:24px 110px}
     </div>
     <div class="err" id="loginErr" role="alert"></div>
 
-<button type="button" id="forgotPassword"
-  style="background:none; border:none; color:#8b2635; cursor:pointer; text-decoration:underline; display:block; margin:12px auto;">
-  Lupa Password?
-</button>
-
     <button class="btn btn-primary btn-block" type="submit">Masuk</button>
     <p class="login-hint">PJ dapat mengisi dan mengubah catatan. Mahasiswa dapat melihat catatan.</p>
   </form>
@@ -828,56 +823,6 @@ document.getElementById("forgotPassword").addEventListener("click", async () => 
     button.disabled = false;
   }
 });
-
- // Deteksi pengguna yang membuka tautan pemulihan password.
-
-let isUpdatingRecoveryPassword = false;
-
-supabaseClient.auth.onAuthStateChange(async (event, session) => {
-  if (
-    event !== "PASSWORD_RECOVERY" ||
-    !session ||
-    isUpdatingRecoveryPassword
-  ) return;
-
-  isUpdatingRecoveryPassword = true;
-
-  window.setTimeout(async () => {
-    const newPassword = window.prompt(
-      "Masukkan password baru (minimal 8 karakter):"
-    );
-
-    if (!newPassword) {
-      alert("Penggantian password dibatalkan. Silakan minta tautan pemulihan baru.");
-      isUpdatingRecoveryPassword = false;
-      return;
-    }
-
-    if (newPassword.length < 5) {
-      alert("Password minimal 5 karakter.");
-      isUpdatingRecoveryPassword = false;
-      return;
-    }
-
-    try {
-      const { data, error } = await supabaseClient.auth.updateUser({
-        password: newPassword
-      });
-
-      if (error) throw error;
-
-      alert("Password berhasil diperbarui. Silakan login menggunakan password baru.");
-
-      await supabaseClient.auth.signOut();
-
-      window.location.replace("https://notes-tpb.vercel.app");
-    } catch (error) {
-      alert("Gagal mengubah password: " + error.message);
-      isUpdatingRecoveryPassword = false;
-    }
-  }, 0);
-});
-
 
 // Pulihkan sesi Supabase yang masih aktif saat halaman dibuka kembali.
 (async () => {
