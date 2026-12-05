@@ -174,16 +174,95 @@ main{padding-block:24px 110px}
 .drop{border:2px dashed var(--line);border-radius:14px;padding:20px;text-align:center;color:var(--muted);transition:border-color .2s,background .2s;cursor:pointer}
 .drop.over,.drop:hover{border-color:var(--rose);background:var(--surface-2)}
 .drop b{color:var(--maroon)}
-.files{display:grid;gap:8px}
-.file{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;background:var(--bg);border:1px solid var(--line);animation:pop .3s both}
-.file .ext{flex:none;width:42px;height:42px;border-radius:10px;display:grid;place-items:center;font-size:.68rem;font-weight:800;letter-spacing:.04em;color:var(--on-maroon);background:var(--maroon);text-transform:uppercase}
-.file .ext.pptx,.file .ext.ppt,.file .ext.key,.file .ext.odp{background:#E8590C}
-.file .ext.pdf{background:#DC2626}
-.file .ext.docx,.file .ext.doc{background:#2B579A}
-.file .ext.xlsx,.file .ext.xls{background:#15803D}
-.file .info{flex:1;min-width:0}
-.file .info b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.9rem}
-.file .info small{color:var(--muted)}
+
+.files {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  animation: pop .3s both;
+}
+
+.file .ext {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  color: var(--on-maroon);
+  background: var(--maroon);
+  text-transform: uppercase;
+}
+
+.file .ext.pptx,
+.file .ext.ppt,
+.file .ext.key,
+.file .ext.odp {
+  background: #E8590C;
+}
+
+.file .ext.pdf {
+  background: #DC2626;
+}
+
+.file .ext.docx,
+.file .ext.doc {
+  background: #2B579A;
+}
+
+.file .ext.xlsx,
+.file .ext.xls {
+  background: #15803D;
+}
+
+.file .info {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.file .info b {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: .9rem;
+  line-height: 1.4;
+}
+
+.file .info small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.file .icon-btn,
+.file .x {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 560px) {
+  .file {
+    gap: 8px;
+    padding: 10px;
+  }
+}
 .links{display:grid;gap:8px}
 .link-row{display:grid;grid-template-columns:1fr 1.6fr auto;gap:8px;align-items:center}
 @media (max-width:560px){.link-row{grid-template-columns:1fr auto}.link-row .u{grid-column:1/-1;grid-row:2}}
@@ -792,36 +871,6 @@ $("#loginForm").addEventListener("submit", async e => {
     finally { if (submit) submit.disabled = false; }
   }
   card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
-});
-
-// Fungsi mengirim email reset password.
-document.getElementById("forgotPassword").addEventListener("click", async () => {
-  const username = document.getElementById("user").value.trim().toLowerCase();
-  const email = LOGIN_EMAILS[username];
-  const err = document.getElementById("loginErr");
-  const button = document.getElementById("forgotPassword");
-
-  if (!username || !email) {
-    err.textContent = "Masukkan username terlebih dahulu.";
-    return;
-  }
-
-  button.disabled = true;
-  err.textContent = "Sedang mengirim email pemulihan...";
-
-  try {
-    const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
-      redirectTo: "https://notes-tpb.vercel.app"
-    });
-
-    if (error) throw error;
-
-    err.textContent = "Email pemulihan berhasil dikirim. Periksa Gmail kamu.";
-  } catch (e) {
-    err.textContent = "Gagal mengirim email: " + e.message;
-  } finally {
-    button.disabled = false;
-  }
 });
 
 // Pulihkan sesi Supabase yang masih aktif saat halaman dibuka kembali.
